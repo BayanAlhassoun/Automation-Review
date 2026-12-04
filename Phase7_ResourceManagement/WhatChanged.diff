@@ -1,0 +1,103 @@
+# What changed: Phase6_HelpersAndDRY  →  Phase7_ResourceManagement
+# (+) added lines   (-) removed lines
+
+
+--- Phase6_HelpersAndDRY/Helpers/CommonMethods.cs
++++ Phase7_ResourceManagement/Helpers/CommonMethods.cs
+@@ -15,6 +15,19 @@
+             ManageDriver.driver.Navigate().GoToUrl(url);
+         }
+ 
++        // ── Clear the session ──────────────────────────────── 🆕 Phase 7
++        // Since the browser is shared now, if TC1 logs in as customer the next test
++        // finds the user already logged in! So every test starts by clearing the session:
++        // deletes the cookies + localStorage + sessionStorage (where Angular keeps the token).
++        public static void ClearSession()
++        {
++            // localStorage belongs to the site → we must be on the site first
++            NavigateToURL(GlobalConstants.baseUrl);
++            ManageDriver.driver.Manage().Cookies.DeleteAllCookies();
++            ((IJavaScriptExecutor)ManageDriver.driver)
++                .ExecuteScript("window.localStorage.clear(); window.sessionStorage.clear();");
++        }
++
+         // ── 2) Smart wait for an element ─────────────────────── 🆕 Phase 6
+         // Replaces Thread.Sleep forever:
+         // checks every 500ms for up to 10 seconds and returns the element as soon as it appears.
+
+--- Phase6_HelpersAndDRY/MSTestSettings.cs
++++ Phase7_ResourceManagement/MSTestSettings.cs
+@@ -0,0 +1,5 @@
++// 🆕 Phase 7: since all tests now share ONE browser,
++// they must NOT run at the same time (in parallel), otherwise they'd collide in the same window.
++// ⚠️ The original EduShopTest project has  [assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
++//    with a shared static driver — that's exactly the case this line prevents.
++[assembly: DoNotParallelize]
+
+--- Phase6_HelpersAndDRY/TestMethods/Login_TestMethods.cs
++++ Phase7_ResourceManagement/TestMethods/Login_TestMethods.cs
+@@ -6,27 +6,22 @@
+ namespace EduShopTest.TestMethods
+ {
+     // ════════════════════════════════════════════════════════════════════
+-    //  PHASE 6 — Helpers & DRY
+-    //  ✅ What changed: no Thread.Sleep anymore — the POM waits on its own (FluentWait)
+-    //     reading Excel and taking screenshots each live in one place: CommonMethods
+-    //  ✅ On failure in the DDT we take a screenshot and attach its path to the error
+-    //  ❌ Still remaining: every test opens its own browser → Phase 7
+-    //                      no HTML report → Phase 8
++    //  PHASE 7 — Resource Management
++    //  ✅ What changed: the browser opens ONCE in TestAssemblySetup and closes ONCE at the end
++    //     → this class contains no code that opens or closes a browser
++    //  ✅ [TestInitialize] stays, but it only clears the session now (fast)
++    //  ❌ Still remaining: no HTML report → Phase 8
+     // ════════════════════════════════════════════════════════════════════
+ 
+     [TestClass]
+     public class Login_TestMethods
+     {
++        // Before every test: clear the session (NOT a new browser)
++        // so the test doesn't depend on the previous one (e.g. TC1 left the customer logged in)
+         [TestInitialize]
+-        public void Setup()
++        public void StartClean()
+         {
+-            ManageDriver.MaximizeDriver();
+-        }
+-
+-        [TestCleanup]
+-        public void Cleanup()
+-        {
+-            ManageDriver.CloseDriver();
++            CommonMethods.ClearSession();
+         }
+ 
+         // TC1 — Valid customer login
+
+--- Phase6_HelpersAndDRY/TestMethods/TestAssemblySetup.cs
++++ Phase7_ResourceManagement/TestMethods/TestAssemblySetup.cs
+@@ -0,0 +1,24 @@
++using EduShopTest.Helpers;
++
++namespace EduShopTest.TestMethods
++{
++    // TestAssemblySetup — owns the lifecycle of the whole run.
++    //   [AssemblyInitialize] runs ONCE before the first test in the whole project
++    //   [AssemblyCleanup]    runs ONCE after the last test in the whole project
++    // Result: one browser for all tests (Login, Register, Home, Cart...), whatever their number.
++    [TestClass]
++    public class TestAssemblySetup
++    {
++        [AssemblyInitialize]
++        public static void AssemblyInit(TestContext context)
++        {
++            ManageDriver.MaximizeDriver();
++        }
++
++        [AssemblyCleanup]
++        public static void AssemblyCleanup()
++        {
++            ManageDriver.CloseDriver();
++        }
++    }
++}

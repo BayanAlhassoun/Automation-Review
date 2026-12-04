@@ -1,0 +1,204 @@
+# What changed: Phase4_Constants  →  Phase5_DataDrivenTesting
+# (+) added lines   (-) removed lines
+
+
+--- Phase4_Constants/AssistantMethods/Login_AssistantMethods.cs
++++ Phase5_DataDrivenTesting/AssistantMethods/Login_AssistantMethods.cs
+@@ -1,19 +1,41 @@
++using Bytescout.Spreadsheet;
++using EduShopTest.Data;
+ using EduShopTest.Helpers;
+ using EduShopTest.POM;
+ 
+ namespace EduShopTest.AssistantMethods
+ {
+     // Login_AssistantMethods — combines several POM steps into one meaningful action.
+-    // The test says "fill the login form" instead of 3 separate lines.
+     public class Login_AssistantMethods
+     {
+-        public static void FillLoginForm(string email, string password)
++        // 🆕 Phase 5: takes a TestUser object instead of separate strings
++        public static void FillLoginForm(TestUser user)
+         {
+             LoginPage loginPage = new LoginPage(ManageDriver.driver);
+ 
+-            loginPage.EnterEmail(email);
+-            loginPage.EnterPassword(password);
++            loginPage.EnterEmail(user.email ?? "");
++            loginPage.EnterPassword(user.password ?? "");
+             loginPage.ClickSubmitButton();
+         }
++
++        // 🆕 Phase 5: reads one row from Excel and returns it as a TestUser
++        // ⚠️ Bytescout counts from 0:  row 0 = headers,  column 0 = first column
++        public static TestUser ReadLoginDataFromExcel(int row)
++        {
++            // ❌ Notice: the code that opens the Excel file is written here directly.
++            //    Register_AssistantMethods also needs Excel → we'd copy it → solved in Phase 6
++            Spreadsheet excel = new Spreadsheet();
++            excel.LoadFromFile(GlobalConstants.TestDataPath);
++            Worksheet worksheet = excel.Workbook.Worksheets.ByName(GlobalConstants.LoginSheet);
++
++            TestUser user = new TestUser();
++            // Convert.ToString turns an empty cell (null) into "" without an error
++            user.testCaseId  = Convert.ToString(worksheet.Cell(row, 0).Value);
++            user.email       = Convert.ToString(worksheet.Cell(row, 1).Value);
++            user.password    = Convert.ToString(worksheet.Cell(row, 2).Value);
++            user.expectError = Convert.ToString(worksheet.Cell(row, 3).Value) == "Yes";
++
++            return user;
++        }
+     }
+ }
+
+--- Phase4_Constants/Data/GlobalConstants.cs
++++ Phase5_DataDrivenTesting/Data/GlobalConstants.cs
+@@ -14,8 +14,20 @@
+         public static readonly string customerEmail    = "customer@test.com";
+         public static readonly string customerPassword = "Customer123!";
+ 
+-        // ── Invalid Test Data ────────────────────────────────────────────
+-        public static readonly string unregisteredEmail = "notregistered@example.com";
+-        public static readonly string anyPassword       = "SomePass123!";
++        // (unregisteredEmail / anyPassword moved to the Excel file in Phase 5
++        //  along with the other invalid scenarios)
++
++        // ── File Paths ───────────────────────────────────────── 🆕 Phase 5
++        // The project folder, computed automatically (no C:\Users\... path to edit by hand).
++        // When the test runs, the code is in bin\Debug\net8.0 → we go up 3 levels.
++        public static readonly string ProjectDir =
++            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", ".."));
++
++        // The Excel file containing the data scenarios
++        public static readonly string TestDataPath =
++            Path.Combine(ProjectDir, "TestData", "EduShopTestData.xlsx");
++
++        // The sheet name inside the Excel file
++        public const string LoginSheet = "Login";
+     }
+ }
+
+--- Phase4_Constants/Data/TestUser.cs
++++ Phase5_DataDrivenTesting/Data/TestUser.cs
+@@ -0,0 +1,23 @@
++namespace EduShopTest.Data
++{
++    // TestUser — the data contract.
++    // Instead of passing separate strings (easy to mix up their order),
++    // we pass one object whose every field has a clear name.
++    // (In the full EduShop project TestUser also has firstName / lastName /
++    //  confirmPassword for the Register page — here we take what Login needs)
++    public class TestUser
++    {
++        public TestUser() { }
++
++        public TestUser(string email, string password)
++        {
++            this.email = email;
++            this.password = password;
++        }
++
++        public string? testCaseId  { get; set; }   // e.g. TC2 — from the Excel column
++        public string? email       { get; set; }
++        public string? password    { get; set; }
++        public bool    expectError { get; set; }   // should the red error box appear?
++    }
++}
+
+--- Phase4_Constants/TestMethods/Login_TestMethods.cs
++++ Phase5_DataDrivenTesting/TestMethods/Login_TestMethods.cs
+@@ -6,11 +6,12 @@
+ namespace EduShopTest.TestMethods
+ {
+     // ════════════════════════════════════════════════════════════════════
+-    //  PHASE 4 — Constants
+-    //  ✅ What changed: no "magic strings" in the test anymore
+-    //     every URL / email / password comes from GlobalConstants
+-    //  ❌ Still remaining: each scenario needs its own method (copy-paste) → Phase 5
+-    //                      Thread.Sleep → Phase 6
++    //  PHASE 5 — Data-Driven Testing (DDT)
++    //  ✅ What changed: TC2 became TestInvalidLogin_DDT
++    //     one method reads every row from the "Login" sheet and runs it
++    //     (unregistered email + wrong password + empty email)
++    //  ✅ A new scenario = a new row in Excel, with no code changes
++    //  ❌ Still remaining: Thread.Sleep → Phase 6
+     // ════════════════════════════════════════════════════════════════════
+ 
+     [TestClass]
+@@ -28,13 +29,14 @@
+             ManageDriver.CloseDriver();
+         }
+ 
+-        // TC1 — Valid customer login
++        // TC1 — Valid customer login (we pass a TestUser object)
+         [TestMethod]
+         public void TestValidLoginAsCustomer_TC1()
+         {
+             CommonMethods.NavigateToURL(GlobalConstants.loginLink);
+ 
+-            Login_AssistantMethods.FillLoginForm(GlobalConstants.customerEmail, GlobalConstants.customerPassword);
++            TestUser user = new TestUser(GlobalConstants.customerEmail, GlobalConstants.customerPassword);
++            Login_AssistantMethods.FillLoginForm(user);
+ 
+             Thread.Sleep(2000);
+ 
+@@ -43,19 +45,51 @@
+             Assert.AreEqual(GlobalConstants.homePageUrl, ManageDriver.driver.Url);
+         }
+ 
+-        // TC2 — Unregistered email
++        // TC2..TC4 — every invalid scenario from Excel (sheet "Login")
+         [TestMethod]
+-        public void TestInvalidLogin_UnregisteredEmail_TC2()
++        public void TestInvalidLogin_DDT()
+         {
+-            CommonMethods.NavigateToURL(GlobalConstants.loginLink);
++            List<string> failures = new List<string>();
+ 
+-            Login_AssistantMethods.FillLoginForm(GlobalConstants.unregisteredEmail, GlobalConstants.anyPassword);
++            // Row 0 = headers, so we start at 1
++            // We stop at the first row whose TestCase column is empty
++            int row = 1;
++            while (true)
++            {
++                TestUser user = Login_AssistantMethods.ReadLoginDataFromExcel(row);
++                if (string.IsNullOrWhiteSpace(user.testCaseId))
++                    break;
++
++                try
++                {
++                    CommonMethods.NavigateToURL(GlobalConstants.loginLink);
++                    Login_AssistantMethods.FillLoginForm(user);
++
++                    Thread.Sleep(2000);
++
++                    // Only rows marked "Yes" expect the red error box
++                    // (an empty email is blocked by the browser itself, before reaching the server)
++                    if (user.expectError)
++                    {
++                        string actualError = new LoginPage(ManageDriver.driver).GetErrorMessage();
++                        Assert.IsFalse(string.IsNullOrWhiteSpace(actualError),
++                            $"{user.testCaseId}: expected an error message but none was shown");
++                    }
++
++                    Assert.IsTrue(ManageDriver.driver.Url.Contains("/login"),
++                        $"{user.testCaseId}: user should stay on /login");
++                }
++                catch (Exception ex)
++                {
++                    // ❗ We do NOT throw here: a failure in one row must not stop the remaining rows
++                    failures.Add($"{user.testCaseId}: {ex.Message}");
++                }
+ 
+-            Thread.Sleep(2000);
++                row++;
++            }
+ 
+-            LoginPage loginPage = new LoginPage(ManageDriver.driver);
+-            Assert.IsFalse(string.IsNullOrWhiteSpace(loginPage.GetErrorMessage()), "Expected an error message");
+-            Assert.IsTrue(ManageDriver.driver.Url.Contains("/login"), "User should stay on /login");
++            // At the end: if any row failed, the test fails and lists all failures together
++            Assert.AreEqual(0, failures.Count, string.Join(Environment.NewLine, failures));
+         }
+     }
+ }

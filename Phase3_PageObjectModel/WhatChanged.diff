@@ -1,0 +1,178 @@
+# What changed: Phase2_ProjectStructure  →  Phase3_PageObjectModel
+# (+) added lines   (-) removed lines
+
+
+--- Phase2_ProjectStructure/AssistantMethods/Login_AssistantMethods.cs
++++ Phase3_PageObjectModel/AssistantMethods/Login_AssistantMethods.cs
+@@ -0,0 +1,19 @@
++using EduShopTest.Helpers;
++using EduShopTest.POM;
++
++namespace EduShopTest.AssistantMethods
++{
++    // Login_AssistantMethods — combines several POM steps into one meaningful action.
++    // The test says "fill the login form" instead of 3 separate lines.
++    public class Login_AssistantMethods
++    {
++        public static void FillLoginForm(string email, string password)
++        {
++            LoginPage loginPage = new LoginPage(ManageDriver.driver);
++
++            loginPage.EnterEmail(email);
++            loginPage.EnterPassword(password);
++            loginPage.ClickSubmitButton();
++        }
++    }
++}
+
+--- Phase2_ProjectStructure/POM/LoginPage.cs
++++ Phase3_PageObjectModel/POM/LoginPage.cs
+@@ -0,0 +1,46 @@
++using OpenQA.Selenium;
++
++namespace EduShopTest.POM
++{
++    // LoginPage — everything related to the /login page lives here, and ONLY here.
++    // If the Angular HTML changes → we fix this file and every test stays untouched.
++    public class LoginPage
++    {
++        private IWebDriver _driver;
++
++        public LoginPage(IWebDriver driver)
++        {
++            _driver = driver;
++        }
++
++        // ── Locators — defined ONCE, private ──────────────────────────────
++        // The Angular login form has no id attributes,
++        // so we locate by the input/button type (XPath with an attribute)
++        private By email        = By.XPath("//input[@type='email']");
++        private By password     = By.XPath("//input[@type='password']");
++        private By submitButton = By.XPath("//button[@type='submit']");
++        // The red error box (Bootstrap) → a CSS Selector by class
++        private By errorAlert   = By.CssSelector(".alert-danger");
++
++        // ── Public methods describe intent and hide the XPath ─────────────
++        public void EnterEmail(string value)
++        {
++            _driver.FindElement(email).SendKeys(value);
++        }
++
++        public void EnterPassword(string value)
++        {
++            _driver.FindElement(password).SendKeys(value);
++        }
++
++        public void ClickSubmitButton()
++        {
++            _driver.FindElement(submitButton).Click();
++        }
++
++        public string GetErrorMessage()
++        {
++            return _driver.FindElement(errorAlert).Text;
++        }
++    }
++}
+
+--- Phase2_ProjectStructure/POM/NavbarPage.cs
++++ Phase3_PageObjectModel/POM/NavbarPage.cs
+@@ -0,0 +1,25 @@
++using OpenQA.Selenium;
++
++namespace EduShopTest.POM
++{
++    // NavbarPage — the navigation bar that appears on every page.
++    // (In the full EduShop project it also contains Cart, Orders, Logout...;
++    //  here we only take what the Login example needs)
++    public class NavbarPage
++    {
++        private IWebDriver _driver;
++
++        public NavbarPage(IWebDriver driver)
++        {
++            _driver = driver;
++        }
++
++        // The dropdown that shows the user's name — appears ONLY after login
++        private By userDropdown = By.CssSelector(".dropdown-toggle");
++
++        public bool IsUserLoggedIn()
++        {
++            return _driver.FindElement(userDropdown).Displayed;
++        }
++    }
++}
+
+--- Phase2_ProjectStructure/TestMethods/Login_TestMethods.cs
++++ Phase3_PageObjectModel/TestMethods/Login_TestMethods.cs
+@@ -1,27 +1,26 @@
+-using OpenQA.Selenium;
++using EduShopTest.AssistantMethods;
+ using EduShopTest.Helpers;
++using EduShopTest.POM;
+ 
+ namespace EduShopTest.TestMethods
+ {
+     // ════════════════════════════════════════════════════════════════════
+-    //  PHASE 2 — Project Structure
+-    //  ✅ What changed: opening/closing the browser moved to ManageDriver
+-    //                   and navigation moved to CommonMethods
+-    //  ✅ [TestCleanup] guarantees the browser closes even if the test fails
+-    //  ❌ Still remaining: locators in the test, hardcoded data, Thread.Sleep
++    //  PHASE 3 — Page Object Model
++    //  ✅ What changed: the test no longer knows any XPath or CSS
++    //     the locators moved to LoginPage / NavbarPage
++    //     and the steps were combined in Login_AssistantMethods.FillLoginForm
++    //  ❌ Still remaining: hardcoded strings (URL + email + password), Thread.Sleep
+     // ════════════════════════════════════════════════════════════════════
+ 
+     [TestClass]
+     public class Login_TestMethods
+     {
+-        // Runs before EVERY test → opens a browser
+         [TestInitialize]
+         public void Setup()
+         {
+             ManageDriver.MaximizeDriver();
+         }
+ 
+-        // Runs after EVERY test → closes the browser (even if the test failed ✅)
+         [TestCleanup]
+         public void Cleanup()
+         {
+@@ -34,13 +33,12 @@
+         {
+             CommonMethods.NavigateToURL("http://localhost:4200/login");
+ 
+-            // ❌ The locators are still inside the test (solved in Phase 3)
+-            ManageDriver.driver.FindElement(By.XPath("//input[@type='email']")).SendKeys("customer@test.com");
+-            ManageDriver.driver.FindElement(By.XPath("//input[@type='password']")).SendKeys("Customer123!");
+-            ManageDriver.driver.FindElement(By.XPath("//button[@type='submit']")).Click();
++            Login_AssistantMethods.FillLoginForm("customer@test.com", "Customer123!");
+ 
+             Thread.Sleep(2000);
+ 
++            NavbarPage navbar = new NavbarPage(ManageDriver.driver);
++            Assert.IsTrue(navbar.IsUserLoggedIn(), "User dropdown should appear after login");
+             Assert.AreEqual("http://localhost:4200/", ManageDriver.driver.Url);
+         }
+ 
+@@ -50,14 +48,12 @@
+         {
+             CommonMethods.NavigateToURL("http://localhost:4200/login");
+ 
+-            ManageDriver.driver.FindElement(By.XPath("//input[@type='email']")).SendKeys("notregistered@example.com");
+-            ManageDriver.driver.FindElement(By.XPath("//input[@type='password']")).SendKeys("SomePass123!");
+-            ManageDriver.driver.FindElement(By.XPath("//button[@type='submit']")).Click();
++            Login_AssistantMethods.FillLoginForm("notregistered@example.com", "SomePass123!");
+ 
+             Thread.Sleep(2000);
+ 
+-            string error = ManageDriver.driver.FindElement(By.CssSelector(".alert-danger")).Text;
+-            Assert.IsFalse(string.IsNullOrWhiteSpace(error), "Expected an error message");
++            LoginPage loginPage = new LoginPage(ManageDriver.driver);
++            Assert.IsFalse(string.IsNullOrWhiteSpace(loginPage.GetErrorMessage()), "Expected an error message");
+             Assert.IsTrue(ManageDriver.driver.Url.Contains("/login"), "User should stay on /login");
+         }
+     }

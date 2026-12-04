@@ -1,0 +1,330 @@
+# What changed: Phase5_DataDrivenTesting  →  Phase6_HelpersAndDRY
+# (+) added lines   (-) removed lines
+
+
+--- Phase5_DataDrivenTesting/AssistantMethods/Login_AssistantMethods.cs
++++ Phase6_HelpersAndDRY/AssistantMethods/Login_AssistantMethods.cs
+@@ -8,7 +8,6 @@
+     // Login_AssistantMethods — combines several POM steps into one meaningful action.
+     public class Login_AssistantMethods
+     {
+-        // 🆕 Phase 5: takes a TestUser object instead of separate strings
+         public static void FillLoginForm(TestUser user)
+         {
+             LoginPage loginPage = new LoginPage(ManageDriver.driver);
+@@ -18,18 +17,14 @@
+             loginPage.ClickSubmitButton();
+         }
+ 
+-        // 🆕 Phase 5: reads one row from Excel and returns it as a TestUser
++        // Reads one row from Excel and returns it as a TestUser
+         // ⚠️ Bytescout counts from 0:  row 0 = headers,  column 0 = first column
+         public static TestUser ReadLoginDataFromExcel(int row)
+         {
+-            // ❌ Notice: the code that opens the Excel file is written here directly.
+-            //    Register_AssistantMethods also needs Excel → we'd copy it → solved in Phase 6
+-            Spreadsheet excel = new Spreadsheet();
+-            excel.LoadFromFile(GlobalConstants.TestDataPath);
+-            Worksheet worksheet = excel.Workbook.Worksheets.ByName(GlobalConstants.LoginSheet);
++            // 🆕 Phase 6: one line instead of 3 — the Excel-opening code moved to CommonMethods
++            Worksheet worksheet = CommonMethods.ReadExcel(GlobalConstants.LoginSheet);
+ 
+             TestUser user = new TestUser();
+-            // Convert.ToString turns an empty cell (null) into "" without an error
+             user.testCaseId  = Convert.ToString(worksheet.Cell(row, 0).Value);
+             user.email       = Convert.ToString(worksheet.Cell(row, 1).Value);
+             user.password    = Convert.ToString(worksheet.Cell(row, 2).Value);
+
+--- Phase5_DataDrivenTesting/Data/GlobalConstants.cs
++++ Phase6_HelpersAndDRY/Data/GlobalConstants.cs
+@@ -29,5 +29,13 @@
+ 
+         // The sheet name inside the Excel file
+         public const string LoginSheet = "Login";
++
++        // 🆕 Phase 6: where failure screenshots are saved
++        public static readonly string ScreenShotsPath =
++            Path.Combine(ProjectDir, "TestReport", "ScreenShots");
++
++        // ── Settings ───────────────────────────────────────── 🆕 Phase 6
++        // Highlight each element before using it (handy when demoing in front of the students)
++        public static readonly bool HighlightElements = true;
+     }
+ }
+
+--- Phase5_DataDrivenTesting/Helpers/CommonMethods.cs
++++ Phase6_HelpersAndDRY/Helpers/CommonMethods.cs
+@@ -1,13 +1,93 @@
++using Bytescout.Spreadsheet;
++using OpenQA.Selenium;
++using OpenQA.Selenium.Support.UI;
++using EduShopTest.Data;
++
+ namespace EduShopTest.Helpers
+ {
+-    // CommonMethods — general helper methods that every test uses.
+-    // It starts small here and grows in Phase 6.
++    // CommonMethods — general helper methods that every test uses (DRY).
++    // Each method wraps a low-level Selenium / File operation behind a clear name.
+     public class CommonMethods
+     {
+-        // Wraps driver.Navigate().GoToUrl() — if navigation ever changes, we change it here only
++        // ── 1) Navigation ────────────────────────────────────────────────
+         public static void NavigateToURL(string url)
+         {
+             ManageDriver.driver.Navigate().GoToUrl(url);
+         }
++
++        // ── 2) Smart wait for an element ─────────────────────── 🆕 Phase 6
++        // Replaces Thread.Sleep forever:
++        // checks every 500ms for up to 10 seconds and returns the element as soon as it appears.
++        // If the Angular component rendered in 300ms → we wait 300ms only, not 2000.
++        public static IWebElement WaitAndFindElement(By by)
++        {
++            var fluentWait = new DefaultWait<IWebDriver>(ManageDriver.driver)
++            {
++                Timeout = TimeSpan.FromSeconds(10),
++                PollingInterval = TimeSpan.FromMilliseconds(500),
++            };
++
++            // While the element is not there yet, ignore the error and try again
++            fluentWait.IgnoreExceptionTypes(typeof(NoSuchElementException));
++
++            return fluentWait.Until(d => d.FindElement(by));
++        }
++
++        // ── 3) Smart wait for a URL ──────────────────────────── 🆕 Phase 6
++        // The same idea for the URL: after login, Angular redirects to "/" — we wait until it happens.
++        // Returns true if the URL became the expected one within 10 seconds, false otherwise.
++        public static bool WaitForUrl(string expectedUrl)
++        {
++            var fluentWait = new DefaultWait<IWebDriver>(ManageDriver.driver)
++            {
++                Timeout = TimeSpan.FromSeconds(10),
++                PollingInterval = TimeSpan.FromMilliseconds(500),
++            };
++
++            try
++            {
++                return fluentWait.Until(d => d.Url == expectedUrl);
++            }
++            catch (WebDriverTimeoutException)
++            {
++                return false;
++            }
++        }
++
++        // ── 4) Element highlight (for demo only) ─────────────── 🆕 Phase 6
++        // Colors the element pink briefly so the students see what is being clicked.
++        // ⚠️ The short pause here is for visualization, not synchronization
++        //    (synchronization is WaitAndFindElement's job).
++        public static void HighlightElement(IWebElement element)
++        {
++            if (!GlobalConstants.HighlightElements) return;
++
++            IJavaScriptExecutor js = (IJavaScriptExecutor)ManageDriver.driver;
++            js.ExecuteScript("arguments[0].style.background='lightpink'", element);
++            Thread.Sleep(300);
++            js.ExecuteScript("arguments[0].style.background=''", element);
++        }
++
++        // ── 5) Read Excel ──────────────────────────────────── 🆕 Phase 6
++        // Moved here from Login_AssistantMethods so any class (Register, Cart...) can use it.
++        public static Worksheet ReadExcel(string sheetName)
++        {
++            Spreadsheet excel = new Spreadsheet();
++            excel.LoadFromFile(GlobalConstants.TestDataPath);
++            return excel.Workbook.Worksheets.ByName(sheetName);
++        }
++
++        // ── 6) Screenshot ───────────────────────────────────── 🆕 Phase 6
++        // Saves a picture of the browser with a unique name (GUID) and returns its path.
++        public static string TakeScreenShot()
++        {
++            Directory.CreateDirectory(GlobalConstants.ScreenShotsPath);
++
++            Screenshot screenshot = ((ITakesScreenshot)ManageDriver.driver).GetScreenshot();
++            string fullPath = Path.Combine(GlobalConstants.ScreenShotsPath, Guid.NewGuid() + "_image.png");
++            screenshot.SaveAsFile(fullPath);
++
++            return fullPath;
++        }
+     }
+ }
+
+--- Phase5_DataDrivenTesting/POM/LoginPage.cs
++++ Phase6_HelpersAndDRY/POM/LoginPage.cs
+@@ -1,9 +1,9 @@
+ using OpenQA.Selenium;
++using EduShopTest.Helpers;
+ 
+ namespace EduShopTest.POM
+ {
+     // LoginPage — everything related to the /login page lives here, and ONLY here.
+-    // If the Angular HTML changes → we fix this file and every test stays untouched.
+     public class LoginPage
+     {
+         private IWebDriver _driver;
+@@ -13,34 +13,39 @@
+             _driver = driver;
+         }
+ 
+-        // ── Locators — defined ONCE, private ──────────────────────────────
+-        // The Angular login form has no id attributes,
+-        // so we locate by the input/button type (XPath with an attribute)
++        // ── Locators — unchanged ──────────────────────────────────────────
+         private By email        = By.XPath("//input[@type='email']");
+         private By password     = By.XPath("//input[@type='password']");
+         private By submitButton = By.XPath("//button[@type='submit']");
+-        // The red error box (Bootstrap) → a CSS Selector by class
+         private By errorAlert   = By.CssSelector(".alert-danger");
+ 
+-        // ── Public methods describe intent and hide the XPath ─────────────
++        // ── 🆕 Phase 6: _driver.FindElement → CommonMethods.WaitAndFindElement
++        //    (we changed only this file ... and no test needed to change for this 👌)
+         public void EnterEmail(string value)
+         {
+-            _driver.FindElement(email).SendKeys(value);
++            IWebElement element = CommonMethods.WaitAndFindElement(email);
++            CommonMethods.HighlightElement(element);
++            element.SendKeys(value);
+         }
+ 
+         public void EnterPassword(string value)
+         {
+-            _driver.FindElement(password).SendKeys(value);
++            IWebElement element = CommonMethods.WaitAndFindElement(password);
++            CommonMethods.HighlightElement(element);
++            element.SendKeys(value);
+         }
+ 
+         public void ClickSubmitButton()
+         {
+-            _driver.FindElement(submitButton).Click();
++            IWebElement element = CommonMethods.WaitAndFindElement(submitButton);
++            CommonMethods.HighlightElement(element);
++            element.Click();
+         }
+ 
++        // Waits until the error box appears (the backend may take a moment to respond)
+         public string GetErrorMessage()
+         {
+-            return _driver.FindElement(errorAlert).Text;
++            return CommonMethods.WaitAndFindElement(errorAlert).Text;
+         }
+     }
+ }
+
+--- Phase5_DataDrivenTesting/POM/NavbarPage.cs
++++ Phase6_HelpersAndDRY/POM/NavbarPage.cs
+@@ -1,10 +1,9 @@
+ using OpenQA.Selenium;
++using EduShopTest.Helpers;
+ 
+ namespace EduShopTest.POM
+ {
+     // NavbarPage — the navigation bar that appears on every page.
+-    // (In the full EduShop project it also contains Cart, Orders, Logout...;
+-    //  here we only take what the Login example needs)
+     public class NavbarPage
+     {
+         private IWebDriver _driver;
+@@ -17,9 +16,10 @@
+         // The dropdown that shows the user's name — appears ONLY after login
+         private By userDropdown = By.CssSelector(".dropdown-toggle");
+ 
++        // 🆕 Phase 6: waits until the dropdown appears (instead of Thread.Sleep in the test)
+         public bool IsUserLoggedIn()
+         {
+-            return _driver.FindElement(userDropdown).Displayed;
++            return CommonMethods.WaitAndFindElement(userDropdown).Displayed;
+         }
+     }
+ }
+
+--- Phase5_DataDrivenTesting/TestMethods/Login_TestMethods.cs
++++ Phase6_HelpersAndDRY/TestMethods/Login_TestMethods.cs
+@@ -6,12 +6,12 @@
+ namespace EduShopTest.TestMethods
+ {
+     // ════════════════════════════════════════════════════════════════════
+-    //  PHASE 5 — Data-Driven Testing (DDT)
+-    //  ✅ What changed: TC2 became TestInvalidLogin_DDT
+-    //     one method reads every row from the "Login" sheet and runs it
+-    //     (unregistered email + wrong password + empty email)
+-    //  ✅ A new scenario = a new row in Excel, with no code changes
+-    //  ❌ Still remaining: Thread.Sleep → Phase 6
++    //  PHASE 6 — Helpers & DRY
++    //  ✅ What changed: no Thread.Sleep anymore — the POM waits on its own (FluentWait)
++    //     reading Excel and taking screenshots each live in one place: CommonMethods
++    //  ✅ On failure in the DDT we take a screenshot and attach its path to the error
++    //  ❌ Still remaining: every test opens its own browser → Phase 7
++    //                      no HTML report → Phase 8
+     // ════════════════════════════════════════════════════════════════════
+ 
+     [TestClass]
+@@ -29,7 +29,7 @@
+             ManageDriver.CloseDriver();
+         }
+ 
+-        // TC1 — Valid customer login (we pass a TestUser object)
++        // TC1 — Valid customer login
+         [TestMethod]
+         public void TestValidLoginAsCustomer_TC1()
+         {
+@@ -38,11 +38,11 @@
+             TestUser user = new TestUser(GlobalConstants.customerEmail, GlobalConstants.customerPassword);
+             Login_AssistantMethods.FillLoginForm(user);
+ 
+-            Thread.Sleep(2000);
+-
++            // ✅ No Thread.Sleep: IsUserLoggedIn waits for the dropdown, WaitForUrl waits for the redirect
+             NavbarPage navbar = new NavbarPage(ManageDriver.driver);
+             Assert.IsTrue(navbar.IsUserLoggedIn(), "User dropdown should appear after login");
+-            Assert.AreEqual(GlobalConstants.homePageUrl, ManageDriver.driver.Url);
++            Assert.IsTrue(CommonMethods.WaitForUrl(GlobalConstants.homePageUrl),
++                $"Expected redirect to {GlobalConstants.homePageUrl} but URL is {ManageDriver.driver.Url}");
+         }
+ 
+         // TC2..TC4 — every invalid scenario from Excel (sheet "Login")
+@@ -51,8 +51,6 @@
+         {
+             List<string> failures = new List<string>();
+ 
+-            // Row 0 = headers, so we start at 1
+-            // We stop at the first row whose TestCase column is empty
+             int row = 1;
+             while (true)
+             {
+@@ -65,12 +63,9 @@
+                     CommonMethods.NavigateToURL(GlobalConstants.loginLink);
+                     Login_AssistantMethods.FillLoginForm(user);
+ 
+-                    Thread.Sleep(2000);
+-
+-                    // Only rows marked "Yes" expect the red error box
+-                    // (an empty email is blocked by the browser itself, before reaching the server)
+                     if (user.expectError)
+                     {
++                        // ✅ No Thread.Sleep: GetErrorMessage waits until the message appears
+                         string actualError = new LoginPage(ManageDriver.driver).GetErrorMessage();
+                         Assert.IsFalse(string.IsNullOrWhiteSpace(actualError),
+                             $"{user.testCaseId}: expected an error message but none was shown");
+@@ -81,14 +76,14 @@
+                 }
+                 catch (Exception ex)
+                 {
+-                    // ❗ We do NOT throw here: a failure in one row must not stop the remaining rows
+-                    failures.Add($"{user.testCaseId}: {ex.Message}");
++                    // 🆕 Phase 6: a screenshot at the moment of failure
++                    string screenshot = CommonMethods.TakeScreenShot();
++                    failures.Add($"{user.testCaseId}: {ex.Message} | Screenshot: {screenshot}");
+                 }
+ 
+                 row++;
+             }
+ 
+-            // At the end: if any row failed, the test fails and lists all failures together
+             Assert.AreEqual(0, failures.Count, string.Join(Environment.NewLine, failures));
+         }
+     }

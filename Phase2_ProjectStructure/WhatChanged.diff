@@ -1,0 +1,212 @@
+# What changed: Phase1_NaiveTest  →  Phase2_ProjectStructure
+# (+) added lines   (-) removed lines
+
+
+--- Phase1_NaiveTest/Helpers/CommonMethods.cs
++++ Phase2_ProjectStructure/Helpers/CommonMethods.cs
+@@ -0,0 +1,13 @@
++namespace EduShopTest.Helpers
++{
++    // CommonMethods — general helper methods that every test uses.
++    // It starts small here and grows in Phase 6.
++    public class CommonMethods
++    {
++        // Wraps driver.Navigate().GoToUrl() — if navigation ever changes, we change it here only
++        public static void NavigateToURL(string url)
++        {
++            ManageDriver.driver.Navigate().GoToUrl(url);
++        }
++    }
++}
+
+--- Phase1_NaiveTest/Helpers/ManageDriver.cs
++++ Phase2_ProjectStructure/Helpers/ManageDriver.cs
+@@ -0,0 +1,39 @@
++using OpenQA.Selenium;
++using OpenQA.Selenium.Chrome;
++
++namespace EduShopTest.Helpers
++{
++    // ManageDriver — ONE job: create and close the browser.
++    // (Single Responsibility: if browser setup changes, we edit only this file)
++    public class ManageDriver
++    {
++        // The browser that all the code will use
++        public static IWebDriver driver = null!;
++
++        // Creates the ChromeDriver.
++        // Selenium Manager (Selenium 4.6+) downloads a chromedriver matching your Chrome automatically.
++        public static void InitDriver()
++        {
++            ChromeOptions options = new ChromeOptions();
++            // options.AddArgument("--headless=new");   // uncomment to run without showing a window
++            driver = new ChromeDriver(options);
++        }
++
++        // Opens the browser and maximizes the window
++        public static void MaximizeDriver()
++        {
++            InitDriver();
++            driver.Manage().Window.Maximize();
++        }
++
++        // Closes the browser and frees its resources
++        public static void CloseDriver()
++        {
++            if (driver != null)
++            {
++                driver.Quit();
++                driver = null!;
++            }
++        }
++    }
++}
+
+--- Phase1_NaiveTest/LoginTests.cs
++++ Phase2_ProjectStructure/LoginTests.cs
+@@ -1,77 +0,0 @@
+-using OpenQA.Selenium;
+-using OpenQA.Selenium.Chrome;
+-
+-namespace EduShopTest
+-{
+-    // ════════════════════════════════════════════════════════════════════
+-    //  PHASE 1 — The Naive Test
+-    //  The test works 100% ... but it hides problems we'll solve one by one.
+-    //  Search for the word "PROBLEM" to see every problem in the code.
+-    //  ⚠️ Before running: EduShop must be running (Angular on 4200 + Backend)
+-    // ════════════════════════════════════════════════════════════════════
+-
+-    [TestClass]
+-    public class LoginTests
+-    {
+-        // TC1 — Valid customer login → should redirect to the home page
+-        [TestMethod]
+-        public void TestValidLoginAsCustomer_TC1()
+-        {
+-            // Step 1: Create a WebDriver instance (open the browser)
+-            // ❌ PROBLEM #4 (No Shared Browser): every test opens its own browser
+-            IWebDriver driver = new ChromeDriver();
+-            driver.Manage().Window.Maximize();
+-
+-            // Step 2: Navigate to the login page
+-            // ❌ PROBLEM #1 (Hardcoded Data): the URL is written inside the test
+-            driver.Navigate().GoToUrl("http://localhost:4200/login");
+-
+-            // Steps 3 + 4: Locate element + perform action
+-            // The Angular form has no ids → we use XPath with the type attribute
+-            // ❌ PROBLEM #2 (Duplicated Locators): this XPath will be copied into every test
+-            // ❌ PROBLEM #1 also: the email and password are hardcoded
+-            driver.FindElement(By.XPath("//input[@type='email']")).SendKeys("customer@test.com");
+-            driver.FindElement(By.XPath("//input[@type='password']")).SendKeys("Customer123!");
+-            driver.FindElement(By.XPath("//button[@type='submit']")).Click();
+-
+-            // ❌ PROBLEM #3 (Rigid Fixed Wait): always waits 2 seconds
+-            //    even if the backend answered in 300ms ... and fails if it took 2.1 seconds
+-            Thread.Sleep(2000);
+-
+-            // Steps 5 + 7: Expected result + comparison
+-            Assert.AreEqual("http://localhost:4200/", driver.Url);
+-
+-            // Step 8: Close the browser
+-            // ⚠️ Hidden problem: if the Assert above fails, this line never runs
+-            //    and the browser stays open in memory (zombie browser)
+-            driver.Quit();
+-
+-            // ❌ PROBLEM #5 (No Meaningful Reporting): on failure we only get one error line
+-            //    no screenshot, no step log, no HTML report
+-        }
+-
+-        // TC2 — Login with an unregistered email → error alert + stays on /login
+-        // 👀 Notice: this test is almost a copy-paste of TC1!
+-        [TestMethod]
+-        public void TestInvalidLogin_UnregisteredEmail_TC2()
+-        {
+-            IWebDriver driver = new ChromeDriver();                                   // ❌ #4 a second browser
+-            driver.Manage().Window.Maximize();
+-
+-            driver.Navigate().GoToUrl("http://localhost:4200/login");                 // ❌ #1 the same URL again
+-
+-            driver.FindElement(By.XPath("//input[@type='email']")).SendKeys("notregistered@example.com"); // ❌ #2
+-            driver.FindElement(By.XPath("//input[@type='password']")).SendKeys("SomePass123!");
+-            driver.FindElement(By.XPath("//button[@type='submit']")).Click();
+-
+-            Thread.Sleep(2000);                                                       // ❌ #3
+-
+-            // The red error box (Bootstrap class alert-danger)
+-            string error = driver.FindElement(By.CssSelector(".alert-danger")).Text;
+-            Assert.IsFalse(string.IsNullOrWhiteSpace(error), "Expected an error message");
+-            Assert.IsTrue(driver.Url.Contains("/login"), "User should stay on /login");
+-
+-            driver.Quit();
+-        }
+-    }
+-}
+
+--- Phase1_NaiveTest/TestMethods/Login_TestMethods.cs
++++ Phase2_ProjectStructure/TestMethods/Login_TestMethods.cs
+@@ -0,0 +1,64 @@
++using OpenQA.Selenium;
++using EduShopTest.Helpers;
++
++namespace EduShopTest.TestMethods
++{
++    // ════════════════════════════════════════════════════════════════════
++    //  PHASE 2 — Project Structure
++    //  ✅ What changed: opening/closing the browser moved to ManageDriver
++    //                   and navigation moved to CommonMethods
++    //  ✅ [TestCleanup] guarantees the browser closes even if the test fails
++    //  ❌ Still remaining: locators in the test, hardcoded data, Thread.Sleep
++    // ════════════════════════════════════════════════════════════════════
++
++    [TestClass]
++    public class Login_TestMethods
++    {
++        // Runs before EVERY test → opens a browser
++        [TestInitialize]
++        public void Setup()
++        {
++            ManageDriver.MaximizeDriver();
++        }
++
++        // Runs after EVERY test → closes the browser (even if the test failed ✅)
++        [TestCleanup]
++        public void Cleanup()
++        {
++            ManageDriver.CloseDriver();
++        }
++
++        // TC1 — Valid customer login
++        [TestMethod]
++        public void TestValidLoginAsCustomer_TC1()
++        {
++            CommonMethods.NavigateToURL("http://localhost:4200/login");
++
++            // ❌ The locators are still inside the test (solved in Phase 3)
++            ManageDriver.driver.FindElement(By.XPath("//input[@type='email']")).SendKeys("customer@test.com");
++            ManageDriver.driver.FindElement(By.XPath("//input[@type='password']")).SendKeys("Customer123!");
++            ManageDriver.driver.FindElement(By.XPath("//button[@type='submit']")).Click();
++
++            Thread.Sleep(2000);
++
++            Assert.AreEqual("http://localhost:4200/", ManageDriver.driver.Url);
++        }
++
++        // TC2 — Unregistered email
++        [TestMethod]
++        public void TestInvalidLogin_UnregisteredEmail_TC2()
++        {
++            CommonMethods.NavigateToURL("http://localhost:4200/login");
++
++            ManageDriver.driver.FindElement(By.XPath("//input[@type='email']")).SendKeys("notregistered@example.com");
++            ManageDriver.driver.FindElement(By.XPath("//input[@type='password']")).SendKeys("SomePass123!");
++            ManageDriver.driver.FindElement(By.XPath("//button[@type='submit']")).Click();
++
++            Thread.Sleep(2000);
++
++            string error = ManageDriver.driver.FindElement(By.CssSelector(".alert-danger")).Text;
++            Assert.IsFalse(string.IsNullOrWhiteSpace(error), "Expected an error message");
++            Assert.IsTrue(ManageDriver.driver.Url.Contains("/login"), "User should stay on /login");
++        }
++    }
++}

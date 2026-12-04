@@ -1,0 +1,214 @@
+# What changed: Phase7_ResourceManagement  →  Phase8_Reporting
+# (+) added lines   (-) removed lines
+
+
+--- Phase7_ResourceManagement/Data/GlobalConstants.cs
++++ Phase8_Reporting/Data/GlobalConstants.cs
+@@ -30,6 +30,10 @@
+         // The sheet name inside the Excel file
+         public const string LoginSheet = "Login";
+ 
++        // 🆕 Phase 8: the HTML report folder (ExtentReports 4 creates index.html inside it)
++        public static readonly string ReportPath =
++            Path.Combine(ProjectDir, "TestReport");
++
+         // 🆕 Phase 6: where failure screenshots are saved
+         public static readonly string ScreenShotsPath =
+             Path.Combine(ProjectDir, "TestReport", "ScreenShots");
+
+--- Phase7_ResourceManagement/Helpers/ReportManager.cs
++++ Phase8_Reporting/Helpers/ReportManager.cs
+@@ -0,0 +1,49 @@
++using AventStack.ExtentReports;
++using AventStack.ExtentReports.Reporter;
++using AventStack.ExtentReports.Reporter.Configuration;
++using EduShopTest.Data;
++
++namespace EduShopTest.Helpers
++{
++    // ReportManager — ONE job: the HTML report.
++    // Lifecycle (from TestAssemblySetup):
++    //   1) InitReport()  once before all tests
++    //   2) every test → Extent.CreateTest(...) + Log / Pass / FailTest
++    //   3) FlushReport() once at the end → writes the file to disk
++    public static class ReportManager
++    {
++        // Avoid Dead Allocations:
++        // we do NOT write "= new ExtentReports()" here, because InitReport would replace it right away
++        // (two objects, one of them wasted). null! tells the compiler: "it will definitely be assigned before use".
++        public static ExtentReports Extent { get; private set; } = null!;
++
++        public static void InitReport()
++        {
++            Directory.CreateDirectory(GlobalConstants.ReportPath);
++            Directory.CreateDirectory(GlobalConstants.ScreenShotsPath);
++
++            // ExtentReports 4.x takes a folder and creates index.html inside it
++            var htmlReporter = new ExtentHtmlReporter(GlobalConstants.ReportPath + Path.DirectorySeparatorChar);
++            htmlReporter.Config.DocumentTitle = "EduShop Login — Test Report";
++            htmlReporter.Config.ReportName    = "EduShop Login Automated Test Results";
++            htmlReporter.Config.Theme         = Theme.Dark;
++
++            Extent = new ExtentReports();   // ← allocated exactly once
++            Extent.AttachReporter(htmlReporter);
++        }
++
++        // DRY: instead of repeating these lines in every catch block
++        // logs the error + attaches a screenshot at the moment of failure
++        public static void FailTest(ExtentTest test, Exception ex)
++        {
++            test.Fail(ex.Message);
++            test.AddScreenCaptureFromPath(CommonMethods.TakeScreenShot());
++        }
++
++        // Writes all the results to the HTML file
++        public static void FlushReport()
++        {
++            Extent?.Flush();
++        }
++    }
++}
+
+--- Phase7_ResourceManagement/TestMethods/Login_TestMethods.cs
++++ Phase8_Reporting/TestMethods/Login_TestMethods.cs
+@@ -1,3 +1,4 @@
++using AventStack.ExtentReports;
+ using EduShopTest.AssistantMethods;
+ using EduShopTest.Data;
+ using EduShopTest.Helpers;
+@@ -6,18 +7,16 @@
+ namespace EduShopTest.TestMethods
+ {
+     // ════════════════════════════════════════════════════════════════════
+-    //  PHASE 7 — Resource Management
+-    //  ✅ What changed: the browser opens ONCE in TestAssemblySetup and closes ONCE at the end
+-    //     → this class contains no code that opens or closes a browser
+-    //  ✅ [TestInitialize] stays, but it only clears the session now (fast)
+-    //  ❌ Still remaining: no HTML report → Phase 8
++    //  PHASE 8 — Reporting  (the final version ✅)
++    //  ✅ What changed: every test writes its steps and result to an HTML report
++    //     on failure → FailTest logs the error + attaches a screenshot to the report
++    //  📁 The report: TestReport/index.html inside the project folder
+     // ════════════════════════════════════════════════════════════════════
+ 
+     [TestClass]
+     public class Login_TestMethods
+     {
+         // Before every test: clear the session (NOT a new browser)
+-        // so the test doesn't depend on the previous one (e.g. TC1 left the customer logged in)
+         [TestInitialize]
+         public void StartClean()
+         {
+@@ -28,22 +27,40 @@
+         [TestMethod]
+         public void TestValidLoginAsCustomer_TC1()
+         {
+-            CommonMethods.NavigateToURL(GlobalConstants.loginLink);
+-
+-            TestUser user = new TestUser(GlobalConstants.customerEmail, GlobalConstants.customerPassword);
+-            Login_AssistantMethods.FillLoginForm(user);
++            var test = ReportManager.Extent.CreateTest(
++                "TC1 — Valid Customer Login",
++                "Verify that correct customer credentials redirect to the home page.");
++            try
++            {
++                CommonMethods.NavigateToURL(GlobalConstants.loginLink);
++                test.Log(Status.Info, "Navigated to login page.");
+ 
+-            // ✅ No Thread.Sleep: IsUserLoggedIn waits for the dropdown, WaitForUrl waits for the redirect
+-            NavbarPage navbar = new NavbarPage(ManageDriver.driver);
+-            Assert.IsTrue(navbar.IsUserLoggedIn(), "User dropdown should appear after login");
+-            Assert.IsTrue(CommonMethods.WaitForUrl(GlobalConstants.homePageUrl),
+-                $"Expected redirect to {GlobalConstants.homePageUrl} but URL is {ManageDriver.driver.Url}");
++                TestUser user = new TestUser(GlobalConstants.customerEmail, GlobalConstants.customerPassword);
++                Login_AssistantMethods.FillLoginForm(user);
++                test.Log(Status.Info, $"Submitted login form as \"{user.email}\".");
++
++                NavbarPage navbar = new NavbarPage(ManageDriver.driver);
++                Assert.IsTrue(navbar.IsUserLoggedIn(), "User dropdown should appear after login");
++                Assert.IsTrue(CommonMethods.WaitForUrl(GlobalConstants.homePageUrl),
++                    $"Expected redirect to {GlobalConstants.homePageUrl} but URL is {ManageDriver.driver.Url}");
++
++                test.Pass("Customer login successful — redirected to home page.");
++            }
++            catch (Exception ex)
++            {
++                ReportManager.FailTest(test, ex);
++                throw;   // so the test also shows as Failed in Test Explorer
++            }
+         }
+ 
+         // TC2..TC4 — every invalid scenario from Excel (sheet "Login")
+         [TestMethod]
+         public void TestInvalidLogin_DDT()
+         {
++            var test = ReportManager.Extent.CreateTest(
++                "DDT — Invalid Login Scenarios",
++                "Each row in the Excel sheet 'Login' is one scenario.");
++
+             List<string> failures = new List<string>();
+ 
+             int row = 1;
+@@ -53,27 +70,32 @@
+                 if (string.IsNullOrWhiteSpace(user.testCaseId))
+                     break;
+ 
++                // Every Excel row appears as a separate node inside the report
++                var node = test.CreateNode($"{user.testCaseId} — email: \"{user.email}\"");
+                 try
+                 {
+                     CommonMethods.NavigateToURL(GlobalConstants.loginLink);
+                     Login_AssistantMethods.FillLoginForm(user);
++                    node.Log(Status.Info, "Submitted login form.");
+ 
+                     if (user.expectError)
+                     {
+-                        // ✅ No Thread.Sleep: GetErrorMessage waits until the message appears
+                         string actualError = new LoginPage(ManageDriver.driver).GetErrorMessage();
++                        node.Log(Status.Info, $"Error shown: \"{actualError}\"");
+                         Assert.IsFalse(string.IsNullOrWhiteSpace(actualError),
+                             $"{user.testCaseId}: expected an error message but none was shown");
+                     }
+ 
+                     Assert.IsTrue(ManageDriver.driver.Url.Contains("/login"),
+                         $"{user.testCaseId}: user should stay on /login");
++
++                    node.Pass("Login correctly rejected — user stays on /login.");
+                 }
+                 catch (Exception ex)
+                 {
+-                    // 🆕 Phase 6: a screenshot at the moment of failure
+-                    string screenshot = CommonMethods.TakeScreenShot();
+-                    failures.Add($"{user.testCaseId}: {ex.Message} | Screenshot: {screenshot}");
++                    // ❗ No throw here: we continue to the next row
++                    ReportManager.FailTest(node, ex);
++                    failures.Add($"{user.testCaseId}: {ex.Message}");
+                 }
+ 
+                 row++;
+
+--- Phase7_ResourceManagement/TestMethods/TestAssemblySetup.cs
++++ Phase8_Reporting/TestMethods/TestAssemblySetup.cs
+@@ -5,7 +5,6 @@
+     // TestAssemblySetup — owns the lifecycle of the whole run.
+     //   [AssemblyInitialize] runs ONCE before the first test in the whole project
+     //   [AssemblyCleanup]    runs ONCE after the last test in the whole project
+-    // Result: one browser for all tests (Login, Register, Home, Cart...), whatever their number.
+     [TestClass]
+     public class TestAssemblySetup
+     {
+@@ -13,12 +12,14 @@
+         public static void AssemblyInit(TestContext context)
+         {
+             ManageDriver.MaximizeDriver();
++            ReportManager.InitReport();      // 🆕 Phase 8
+         }
+ 
+         [AssemblyCleanup]
+         public static void AssemblyCleanup()
+         {
+             ManageDriver.CloseDriver();
++            ReportManager.FlushReport();     // 🆕 Phase 8 — without it the report is never written!
+         }
+     }
+ }
